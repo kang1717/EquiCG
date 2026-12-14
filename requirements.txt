@@ -1,0 +1,14 @@
+# Versions used for the paper (Python 3.12, CUDA 12.8). Install PyTorch for your CUDA version first.
+torch==2.11.0
+e3nn==0.6.0
+numpy==2.5.0
+scipy==1.18.0
+ase==3.29.0
+networkx==3.6.1
+pymatgen==2026.5.4        # property data (CIF parsing) and MOF evaluation (StructureMatcher)
+rdkit==2026.3.4           # MOF linker conformers (scripts/mof/rdkit_linkers.py)
+# Optional
+# flashTP_e3nn             # fast tensor products on the GPU (https://github.com/SNU-ARC/flashTP); EquiCG falls back to e3nn without it
+# openequivariance==0.8.3  # alternative tensor-product backend (--tp_backend oeq)
+# fairchem-core            # reading the OPoly26 data (scripts/polymer/opoly_*.py)
+# lmdb                     # reading the AtomMOF test split (scripts/mof/atommof_*.py)

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "equicg"
+version = "1.0.0"
+description = "EquiCG: universal coarse-grained models with equivariant embeddings"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = ["torch>=2.4", "e3nn>=0.5.1", "numpy", "scipy", "ase>=3.23", "networkx"]
+
+[project.optional-dependencies]
+property = ["pymatgen"]
+mof = ["pymatgen", "rdkit"]
+polymer = ["fairchem-core"]
+
+[tool.setuptools]
+packages = ["equicg"]
+
+[tool.setuptools.package-data]
+equicg = []
