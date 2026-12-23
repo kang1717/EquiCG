@@ -28,6 +28,8 @@ from .model import GeoPool, sh_of
 from .diffusion import Wigner, SinEmb
 
 
+LAB_TORS = True    # False: torsion-model atom features computed per copy in its block frame, then Wigner-rotated (same result)
+
 class Fig1bDiffusionNet(nn.Module):
     def __init__(self, C=128, lmax=2, n_intra=3, n_inter=5, n_radial=8, r_inter=20.0, r_atom=6.0, atom_rcut=5.5,
                  geo_eps=0.1, use_flash=True, sigma_L=0.2, tors=False, feat_extra=0, head="old"):
@@ -121,6 +123,21 @@ class Fig1bDiffusionNet(nn.Module):
             x = torch.cat([x[:, :self.C] + self.extra_in(b["feat"][:, -self.feat_extra:].to(x.dtype)), x[:, self.C:]], 1)
         return x
 
+    def lab_atoms(self, b):
+        """torsion model: every block copy has its own shape (torsions and residuals), so the intra-grain blocks run on the
+        atoms of every copy at their current positions in the crystal frame (b["arel"] = h R X, offsets from the copy
+        centroid); the tensor features come out in the crystal frame and need no Wigner rotation. Same result as
+        type_atoms + Wigner rotation (equivariant network), up to rounding."""
+        an = self.atom_net; ai = b["atidx"]; z = b["z"].index_select(0, ai); xyz = b["arel"].float(); a2m = b["amol"]
+        with torch.no_grad():
+            src, dst = an.edges(xyz, a2m)
+        onehot = torch.nn.functional.one_hot(z.long().clamp(max=an.n_z - 1), an.n_z).float()
+        x = an.enc(onehot, xyz, src, dst)
+        if self.feat_extra:
+            fx = b["feat"].index_select(0, ai)[:, -self.feat_extra:]
+            x = torch.cat([x[:, :self.C] + self.extra_in(fx.to(x.dtype)), x[:, self.C:]], 1)
+        return x
+
     def _edge(self, vec, r_cut):
         r = vec.norm(dim=-1)
         return sh_of(self.irreps_sh, vec), bessel_basis(r, r_cut, self.n_radial) * poly_cutoff(r, r_cut)[:, None]
@@ -128,8 +145,11 @@ class Fig1bDiffusionNet(nn.Module):
     def forward(self, b):
         C = self.C; amol = b["amol"]; M = b["rot"].shape[0]
         # atom features of every block copy in the lab frame
-        x = self.type_atoms(b).index_select(0, b["atidx"])
-        x = self.wigner.rotate(x, self.ir_a, b["rot"].index_select(0, amol).to(x.dtype), b["hand"].index_select(0, amol).to(x.dtype))
+        if self.tors and LAB_TORS:   # torsion model: computed from the current positions in the crystal frame, no rotation
+            x = self.lab_atoms(b)
+        else:                        # rigid model: once per block type in its stored frame, then Wigner-rotated to every copy
+            x = self.type_atoms(b).index_select(0, b["atidx"])
+            x = self.wigner.rotate(x, self.ir_a, b["rot"].index_select(0, amol).to(x.dtype), b["hand"].index_select(0, amol).to(x.dtype))
         glob = torch.stack([b["logvol"], torch.log(b["natoms"])], dim=1)
         te = self.temb(b["t"], glob).index_select(0, b["mol2crys"])          # (M, C)
         te_a = te.index_select(0, amol)
