@@ -310,7 +310,7 @@ def collate_diff(items):
         for k in ("tgt_U", "umask", "isrc", "idst", "ivec") + (() if tors else ("arel0",)):
             out[k] = []
     if tors:
-        for k in ("tb_j", "tb_k", "tb_n", "tb_mol", "tm_bond", "tm_atom", "tgt_T"):
+        for k in ("tb_j", "tb_k", "tb_n", "tb_mol", "tm_bond", "tm_atom", "tgt_T", "mnode"):
             out[k] = []
     nB = 0
     for bi, it in enumerate(items):
@@ -344,6 +344,7 @@ def collate_diff(items):
                 out["tm_atom"].append(torch.from_numpy(it["tm_atom"] + nCA)); out["tm_bond"].append(torch.from_numpy(it["tm_bond"] + nB))
                 out["tb_mol"].append(torch.from_numpy(it["tb_mol"] + nM)); out["tb_n"].append(torch.from_numpy(it["tb_n"]))
                 out["tgt_T"].append(torch.from_numpy(it["tgt_T"])); nB += len(it["tb_j"])
+                out["mnode"].append(torch.from_numpy(it["mnode"]) if "mnode" in it else torch.zeros(M))
             nCA += len(it["arel"])
         nTA += sum(len(x) for x in it["xyz"])
         nT += len(it["feat"]); nM += M

@@ -22,6 +22,8 @@ from .torsion import torsions_of, frag_transforms, apply_frag, wrap
 
 ON = False
 RES = True        # False (--no_res): no residual at all -- clean shapes are the torsion-fitted templates, no residual noise
+NODES = False     # True (--nodes): metal clusters (kind 'node') also get torsion and residual noise
+RES_SMALL = False  # True (--res_small): linkers with 2-3 atoms also get residual noise in training
 BIND = None        # {template id: per-atom connection-point frequency} (scripts/binding_sites.py); appended to the atom features
 
 
@@ -90,9 +92,11 @@ def tors_noise(c, t, rng):
     aoff = 0; boff = 0
     for k, mt in enumerate(c["mtype"]):
         ty = c["types"][mt]; X = np.asarray(ty["xyz"], float); n = len(X); z = np.asarray(ty["z"])
-        lk = c["kinds"][k] == "linker" and n >= 4
+        isn = c["kinds"][k] == "node"
+        lk = (c["kinds"][k] == "linker" or (NODES and isn)) and n >= 4
         T = torsions_of(z, X) if lk else None; nb = len(T["i"]) if T is not None else 0
         d0 = np.asarray(c["tors"][k], float) if "tors" in c and nb else np.zeros(nb)
+        assert len(d0) == nb, "torsion data without the cluster torsions: rebuild with scripts/torsion_trainset.py --nodes"
         res0 = np.asarray(c["res"][k], float) if ("res" in c and RES) else np.zeros((n, 3))
         if nb:
             nf = T["nfold"].astype(float)
@@ -104,14 +108,15 @@ def tors_noise(c, t, rng):
         else:
             dt = np.zeros(0); tgt = np.zeros(0); r0 = res0; Qt = np.repeat(np.eye(3)[None], n, 0); ct = np.zeros((n, 3))
         P0 = apply_frag(Qt, ct, X + r0)                                                       # current torsions, clean residual
-        if lk and n > 1 and RES:
+        # residual noise: linkers with n >= 4 atoms (n > 1 with RES_SMALL), and clusters with n > 1 (NODES)
+        if (lk or (RES_SMALL and c["kinds"][k] == "linker") or (NODES and isn)) and n > 1 and RES:
             e = rigid_proj(rng.normal(size=(n, 3)), P0)                                         # current-shape frame
             rt = r0 + sr * np.einsum("aji,aj->ai", Qt, e); um = 1.0
         else:
             e = np.zeros((n, 3)); rt = r0; um = 0.0
         P = apply_frag(Qt, ct, X + rt); P = P - P.mean(0)
         types.append(dict(ty, xyz=P.astype(np.float32), feat=feat_of(ty)))
-        ex["tgt_Uloc"].append(e); ex["umask"].append(np.full(n, um, np.float32))
+        ex["tgt_Uloc"].append(e); ex["umask"].append(np.full(n, um, np.float32)); ex.setdefault("mnode", []).append(float(isn))
         if nb:
             ex["tb_j"].append(T["j"] + aoff); ex["tb_k"].append(T["k"] + aoff); ex["tb_n"].append(T["nfold"]); ex["tb_mol"].append(np.full(nb, k))
             bb, aa = np.nonzero(T["side"]); ex["tm_bond"].append(bb + boff); ex["tm_atom"].append(aa + aoff)
@@ -120,7 +125,7 @@ def tors_noise(c, t, rng):
     cat = lambda v, dt_: np.concatenate(v).astype(dt_) if v else np.zeros(0, dt_)
     out = dict(tb_j=cat(ex["tb_j"], np.int64), tb_k=cat(ex["tb_k"], np.int64), tb_n=cat(ex["tb_n"], np.int64), tb_mol=cat(ex["tb_mol"], np.int64),
                tm_bond=cat(ex["tm_bond"], np.int64), tm_atom=cat(ex["tm_atom"], np.int64), tgt_T=cat(ex["tgt_T"], np.float32),
-               umask=cat(ex["umask"], np.float32))
+               umask=cat(ex["umask"], np.float32), mnode=np.asarray(ex["mnode"], np.float32))
     return dict(c, types=types, mtype=np.arange(len(types))), ex["tgt_Uloc"], out
 
 
@@ -147,7 +152,7 @@ def prefill(crystals, workers=8):
     for c in crystals:
         for k, mt in enumerate(c["mtype"]):
             ty = c["types"][mt]
-            if c["kinds"][k] == "linker" and len(ty["z"]) >= 4:
+            if (c["kinds"][k] == "linker" or (NODES and c["kinds"][k] == "node")) and len(ty["z"]) >= 4:
                 key = (len(ty["z"]), np.asarray(ty["xyz"], np.float32).tobytes())
                 if key not in _T._CACHE and key not in seen:
                     seen[key] = (np.asarray(ty["z"]), np.asarray(ty["xyz"], np.float32))

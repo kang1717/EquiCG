@@ -32,7 +32,7 @@ LAB_TORS = True    # False: torsion-model atom features computed per copy in its
 
 class Fig1bDiffusionNet(nn.Module):
     def __init__(self, C=128, lmax=2, n_intra=3, n_inter=5, n_radial=8, r_inter=20.0, r_atom=6.0, atom_rcut=5.5,
-                 geo_eps=0.1, use_flash=True, sigma_L=0.2, tors=False, feat_extra=0, head="old"):
+                 geo_eps=0.1, use_flash=True, sigma_L=0.2, tors=False, feat_extra=0, head="old", node_heads=False):
         super().__init__()
         from .atomfeat import AtomNetScratch
         assert r_atom > 0
@@ -110,6 +110,13 @@ class Fig1bDiffusionNet(nn.Module):
                 with torch.no_grad():
                     self.h_out.weight.mul_(0.1)                                # small initial atom vectors
             self.tors_scale = nn.Parameter(torch.ones(7))
+            # metal clusters (--nodes): their own residual and torsion heads, same architecture, trained from scratch
+            self.node_heads = bool(node_heads)
+            if self.node_heads:
+                assert head == "old"
+                self.head_u_n = AtomDispHead(C, irreps, lmax, R_INTRA, r_atom)
+                self.head_t_n = AtomDispHead(C, irreps, lmax, R_INTRA, r_atom)
+                self.tors_scale_n = nn.Parameter(torch.ones(7))
 
     # ------------------------------------------------------------------------------------------
     def type_atoms(self, b):
@@ -182,9 +189,16 @@ class Fig1bDiffusionNet(nn.Module):
         if self.tors:
             from .atomdisp import project_rigid_t
             from .tordiff import torque
-            out["eps_U"] = project_rigid_t(self.head_u(x[:, :C], y, te, b), arel, amol, M)
+            nh = getattr(self, "node_heads", False)
+            an = b["mnode"].to(y.dtype).index_select(0, amol)[:, None] if nh else None   # 1 on the atoms of metal clusters
+            u = self.head_u(x[:, :C], y, te, b)
+            if nh:
+                u = u * (1 - an) + self.head_u_n(x[:, :C], y, te, b) * an
+            out["eps_U"] = project_rigid_t(u, arel, amol, M)
             if self.head == "old":
                 vv = self.head_t(x[:, :C], y, te, b)                          # (Na, 3): torque vector per atom
+                if nh:
+                    vv = vv * (1 - an) + self.head_t_n(x[:, :C], y, te, b) * an
             else:
                 ya = y.index_select(0, amol)
                 rb, env = self.geo.radial_features(arel, amol, M)                # scaled radius s_a of the atom in its block, envelope s_a^q
@@ -197,7 +211,11 @@ class Fig1bDiffusionNet(nn.Module):
                 vv = self.h_out(h)
             if len(b["tb_j"]):
                 tq = torque(vv, arel, b)
-                out["score_T"] = tq * b["hand"].index_select(0, b["tb_mol"]).to(y.dtype) * self.tors_scale[b["tb_n"].clamp(max=6)]
+                sc = self.tors_scale[b["tb_n"].clamp(max=6)]
+                if nh:
+                    bn = b["mnode"].to(y.dtype).index_select(0, b["tb_mol"])
+                    sc = sc * (1 - bn) + self.tors_scale_n[b["tb_n"].clamp(max=6)] * bn
+                out["score_T"] = tq * b["hand"].index_select(0, b["tb_mol"]).to(y.dtype) * sc
             else:
                 out["score_T"] = torch.zeros(0, device=y.device, dtype=y.dtype)
         return out

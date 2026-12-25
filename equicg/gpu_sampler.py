@@ -262,7 +262,9 @@ class GPUSampler:
             crystals = [dict(c, types=[c["types"][mt] for mt in c["mtype"]], mtype=np.arange(len(c["mtype"]))) for c in crystals]
         if self.tors:   # torsion diffusion (equicg/tordiff.py): every copy its own type; linker flag and connection-point features
             from . import tordiff as TD
-            crystals = [dict(c, types=[dict(c["types"][mt], _linker=c["kinds"][k] == "linker", feat=TD.feat_of(c["types"][mt]))
+            self.nodes = bool(getattr(net, "node_heads", False))     # metal clusters also have torsions and residuals
+            crystals = [dict(c, types=[dict(c["types"][mt], _linker=c["kinds"][k] == "linker" or (self.nodes and c["kinds"][k] == "node"),
+                                            _node=c["kinds"][k] == "node", feat=TD.feat_of(c["types"][mt]))
                                        for k, mt in enumerate(c["mtype"])], mtype=np.arange(len(c["mtype"]))) for c in crystals]
         self.bt = Batch(crystals, dev)
         self.gen = torch.Generator(device=dev); self.gen.manual_seed(seed)
@@ -316,6 +318,10 @@ class GPUSampler:
             self.ia = torch.cat(ia).to(dev) if ia else torch.zeros(0, dtype=torch.long, device=dev)
             self.ib = torch.cat(ib).to(dev) if ib else torch.zeros(0, dtype=torch.long, device=dev)
             lk = torch.tensor([float(ty["_linker"] and len(ty["z"]) > 1) for ty in types], device=dev, dtype=f64)
+            if self.nodes:   # the training rule of the checkpoint (tordiff.tors_noise): clusters n > 1, linkers n >= 4 (n > 1 with --res_small)
+                nmin = 2 if getattr(net, "res_small", False) else 4
+                lk = torch.tensor([float(len(ty["z"]) >= (2 if ty["_node"] else nmin) and ty["_linker"]) for ty in types], device=dev, dtype=f64)
+                self.mnode = torch.tensor([float(ty["_node"]) for ty in types], device=dev, dtype=torch.float32)
             self.umask = lk[bt.amol] * float(TD.RES)
             nf = self.tb.n.to(f64)
             self.theta = (torch.rand(self.tb.nb, generator=self.gen, device=dev, dtype=f64) * 2 - 1) * math.pi   # uniform
@@ -390,6 +396,7 @@ class GPUSampler:
                 tb = self.tb
                 b.update(isrc=self.ia[keep], idst=self.ib[keep], ivec=iv[keep].float(), tb_j=tb.j, tb_k=tb.k, tb_n=tb.n, tb_mol=tb.mol,
                          tm_bond=tb.mb, tm_atom=tb.ma)
+                if self.nodes: b["mnode"] = self.mnode
         return b
 
     @torch.no_grad()
@@ -485,7 +492,7 @@ class GPUSampler:
 
     def _run_fm(self, steps, t0=1.0):
         """rigid-body flow matching: Euler steps of the predicted velocities (pointing to the data) from t0 to 0
-        (equicg/diffdata.make_noisy_fm targets: lattice in sigma_L units, centroids Cartesian/mu / FM_CF, rotations / FM_CR)"""
+        (cg/diffdata.make_noisy_fm targets: lattice in sigma_L units, centroids Cartesian/mu / FM_CF, rotations / FM_CR)"""
         from .diffdata import FM_CF, FM_CR
         sched, bt = self.sched, self.bt
         ts = np.linspace(t0, 0.0, steps + 1)

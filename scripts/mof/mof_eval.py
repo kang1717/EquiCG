@@ -71,7 +71,7 @@ def do_sample(a):
         from equicg.diffusion1b import Fig1bDiffusionNet
         net = Fig1bDiffusionNet(C=ar["C"], lmax=ar["lmax"], n_intra=ar["atom_scratch"], n_inter=ar["n_inter"], r_inter=ar["r_inter"], r_atom=ar["r_atom"],
                                 atom_rcut=ar["atom_rcut"], sigma_L=Schedules(mattergen=ar.get("mattergen", False)).sigma_L, tors=ar.get("tors", False),
-                                feat_extra=1 if ar.get("bind") else 0).to(dev)
+                                feat_extra=1 if ar.get("bind") else 0, node_heads=ar.get("nodes", False)).to(dev)
     else:
         net = RigidDiffusionNet(C=ar["C"], lmax=ar["lmax"], n_inter=ar["n_inter"], r_inter=ar["r_inter"], r_atom=ar.get("r_atom", 0.0),
                                 contact_layers=cl, mattergen=ar.get("mattergen", False), train_atom_feat=ar.get("train_atom_feat", False), atom_scratch=ar.get("atom_scratch", 0), implicit_h=ar.get("implicit_h", False), atom_rcut=ar.get("atom_rcut", 5.0), contact_t=ar.get("contact_t", False), lat_in=ar.get("lat_in", False), atom_disp=ar.get("atom_disp", False), atom_rot=ar.get("atom_rot", False), tors=ar.get("tors", False), feat_dim=33 if ar.get("bind") else 32,
@@ -81,7 +81,7 @@ def do_sample(a):
     res = net.load_state_dict(sd, strict=False)
     bad = [k for k in list(res.missing_keys) + list(res.unexpected_keys) if "._compiled_main" not in k]
     assert not bad, f"weights do not match the network: {bad[:5]}"
-    net.eval()
+    net.eval(); net.res_small = bool(ar.get("res_small", False))
     if ar.get("tors"):
         import equicg.tordiff as _TD
         _TD.BIND = torch.load(a.bind or ar["bind"], weights_only=False) if ar.get("bind") else None

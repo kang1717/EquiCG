@@ -13,6 +13,8 @@ from equicg.diffusion import Schedules, RigidDiffusionNet
 from equicg.diffdata import RigidDiffusionDataset, collate_diff, to_dev
 
 
+NEW_HEADS = ("head_u_n.", "head_t_n.", "tors_scale_n")   # parameters of the cluster heads (--nodes)
+
 def fmask(b):
     """Molecules of crystals with Z > 1 (Z = 1 has no translational degree of freedom)."""
     B, mc = b["n_crystals"], b["mol2crys"]
@@ -84,6 +86,8 @@ def main():
     ap.add_argument("--atom_rot", action="store_true", help="with --atom_disp: no rotation head; the rotation score is the rigid-rotation part of the per-atom vector output")
     ap.add_argument("--atom_disp", action="store_true", help="atomic displacement diffusion inside the blocks (equicg/atomdisp.py); the data need c['disp'] (scripts/library_trainset.py)")
     ap.add_argument("--wU", type=float, default=1.0)
+    ap.add_argument("--nodes", action="store_true", help="torsion model: metal clusters also get torsion + residual noise, with their own new heads")
+    ap.add_argument("--train_new_only", action="store_true", help="train only the new cluster heads (head_u_n, head_t_n, tors_scale_n); the rest is frozen")
     ap.add_argument("--no_res", action="store_true", help="torsion model without any residual (no residual noise, clean = torsion-fitted template)")
     ap.add_argument("--tors", action="store_true", help="torsion + small-residual diffusion inside the blocks (equicg/tordiff.py); data from scripts/torsion_trainset.py")
     ap.add_argument("--wT", type=float, default=1.0)
@@ -91,6 +95,7 @@ def main():
     ap.add_argument("--arch1b", action="store_true", help="network with the layout of Fig. 1b (equicg/diffusion1b.py): tensor atom features, contact interaction block on the atoms before the pooling, tensor-input atom-level head; needs --atom_scratch n (intra-grain blocks) and --r_atom")
     ap.add_argument("--workers", type=int, default=7)
     ap.add_argument("--n_val", type=int, default=2000)
+    ap.add_argument("--res_small", action="store_true", help="residual noise also on linkers with 2-3 atoms")
     ap.add_argument("--log_every", type=int, default=200)
     ap.add_argument("--max_minutes", type=float, default=2820)
     a = ap.parse_args()
@@ -116,6 +121,8 @@ def main():
     import equicg.tordiff as _TD
     _TD.ON = bool(a.tors)
     _TD.RES = not a.no_res
+    _TD.NODES = bool(a.nodes); _TD.RES_SMALL = bool(a.res_small)
+    assert not a.nodes or (a.tors and a.arch1b), "--nodes is an option of the arch1b torsion model"
     if a.no_res:
         assert a.tors, '--no_res is a torsion-model option'; a.wU = 0.0
     if a.bind:
@@ -174,7 +181,8 @@ def main():
         from equicg.diffusion1b import Fig1bDiffusionNet
         assert a.atom_scratch > 0 and a.r_atom > 0 and not (a.mattergen or a.atom_disp or a.lat_in or a.train_atom_feat or a.implicit_h)
         net = Fig1bDiffusionNet(C=a.C, lmax=a.lmax, n_intra=a.atom_scratch, n_inter=a.n_inter, r_inter=a.r_inter, r_atom=a.r_atom,
-                                atom_rcut=a.atom_rcut, sigma_L=sched.sigma_L, tors=a.tors, feat_extra=1 if a.bind else 0).to(dev)
+                                atom_rcut=a.atom_rcut, sigma_L=sched.sigma_L, tors=a.tors, feat_extra=1 if a.bind else 0,
+                                node_heads=a.nodes).to(dev)
     else:
         net = RigidDiffusionNet(C=a.C, lmax=a.lmax, n_inter=a.n_inter, r_inter=a.r_inter, r_atom=a.r_atom,
                                 contact_layers=cl, sigma_L=sched.sigma_L, mattergen=a.mattergen,
@@ -187,6 +195,11 @@ def main():
         ap_ = [p for n, p in net.named_parameters() if n.startswith("atom_net.")]
         mp_ = [p for n, p in net.named_parameters() if not n.startswith("atom_net.")]
         opt = torch.optim.AdamW([dict(params=mp_, lr=a.lr), dict(params=ap_, lr=a.atom_lr or a.lr / 10)], weight_decay=0.0)
+    elif a.train_new_only:   # stage 1 of the cluster model: only the new heads learn
+        assert a.nodes
+        for n_, p in net.named_parameters():
+            p.requires_grad_(n_.startswith(NEW_HEADS))
+        opt = torch.optim.AdamW([p for p in net.parameters() if p.requires_grad], lr=a.lr, weight_decay=0.0)
     else:
         opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.0)
     steps_ep = len(dl)
@@ -207,7 +220,8 @@ def main():
         if skip: print(f"--init: {len(skip)} tensors of another shape start fresh: {skip[:6]}", flush=True)
         for mdl in (net, ema):   # a frozen-feature checkpoint has no atom_net.* keys: those stay at their pretrained / fresh values
             r = mdl.load_state_dict(w, strict=False)
-            bad = [k for k in list(r.missing_keys) + list(r.unexpected_keys) if "._compiled_main" not in k and not k.startswith("atom_net.") and k not in skip]
+            bad = [k for k in list(r.missing_keys) + list(r.unexpected_keys) if "._compiled_main" not in k and not k.startswith("atom_net.") and k not in skip
+                   and not (a.nodes and k in r.missing_keys and k.startswith(NEW_HEADS))]          # new cluster heads start fresh
             assert not bad, f"--init weights do not match the network: {bad[:5]}"
     model = DDP(net, device_ids=[dev.index], find_unused_parameters=True) if ddp else net
     logf = open(a.ckpt + ".log", "a") if main_p else None
@@ -242,7 +256,7 @@ def main():
             loss = loss + a.wU * lU + a.wT * lT
             opt.zero_grad(set_to_none=True)
             loss.backward()
-            gn = torch.nn.utils.clip_grad_norm_(net.parameters(), 10.0)
+            gn = torch.nn.utils.clip_grad_norm_([p for p in net.parameters() if p.requires_grad], 10.0)
             opt.step(); sch.step()
             with torch.no_grad():
                 for pe, p in zip(ema.parameters(), net.parameters()):
