@@ -1,6 +1,6 @@
 # EquiCG
 
-**Universal coarse-grained models with equivariant embeddings**
+**A universal coarse-grained architecture with equivariant tensor embeddings**
 
 EquiCG is an equivariant coarse-grained graph neural network for molecular systems. A structure is divided into
 *grains*: a molecule in a molecular crystal or liquid, a metal cluster or an organic linker in a metal–organic
@@ -16,6 +16,22 @@ The same network is used for three tasks in the paper:
 | Property prediction of molecular crystals | a crystal property (mean of grain-wise outputs) | `scripts/property/` | `checkpoints/property/*.pt` |
 | Machine-learning interatomic potentials (MLIPs) | energy and atomic forces | `scripts/mlip/`, `scripts/polymer/` | `checkpoints/mlip/*.pt` |
 | Diffusion model for MOF structure prediction | denoising scores of lattice, positions, orientations (and torsions) | `scripts/mof/` | `checkpoints/mof/*.pt` |
+
+All models of the paper have the three parts: an intra-grain network on the atoms of each grain, a **contact network**
+between atoms of different grains (or of different periodic images of the same grain), and an inter-grain network between
+grain centres. Their sizes:
+
+| Models | Intra-grain blocks (cutoff) | Contact blocks (cutoff) | Inter-grain blocks (cutoff) | Channels, l<sub>max</sub> |
+|---|---|---|---|---|
+| Property prediction (`checkpoints/property/`) | 5 (5 Å) | 2 (5 Å) | 5 (21 Å) | 128, 2 |
+| Bespoke potentials EC/EMC, RDX (`checkpoints/mlip/{ec_emc,rdx}.pt`) | 2 (5 Å) | 1 (5 Å) | 2 (10 Å, 14 Å) | 32, 1 |
+| Universal polymer potential (`checkpoints/mlip/opoly26.pt`) | 3 (5 Å) | 1 (5 Å) | 2 (15 Å) | 64, 1 |
+| MOF diffusion, rigid and torsion (`checkpoints/mof/`) | 3 (5.5 Å) | 1 (6 Å) | 5 (20 Å) | 128, 2 |
+
+In the potentials the contact update also gives per-atom energies (`--contact_energy`). In the diffusion models the
+noise level enters the contact block (`--contact_t`). The MOF models (`--arch1b`, `equicg/diffusion1b.py`) have exactly
+one contact block; the option `--contact_layers` only applies to the older MOF network (`equicg/diffusion.py`) and is
+ignored with `--arch1b`.
 
 ```
 EquiCG/
@@ -54,7 +70,16 @@ pip install -e .
 
 Optional:
 - **FlashTP** (`flashTP_e3nn`, https://github.com/SNU-ARC/flashTP) makes the tensor products several times faster on
-  the GPU. Without it EquiCG falls back to e3nn and gives the same numbers. The speeds in the paper were measured with FlashTP.
+  the GPU. Without it EquiCG falls back to e3nn and gives the same numbers.
+- **LunaTP** (LunaEquivariance 0.3.0, https://github.com/HPC-AI-Team/LunaEquivariance) computes every equivariant
+  operation of a built model on the GPU (`equicg/luna_all.py`; same weights, same results). **The speeds in the paper
+  were measured with LunaTP** (Figs. 3 and 4, Supplementary Table 3):
+  ```python
+  from equicg.calculator import CGFastCalculator
+  from equicg import luna_all
+  calc = CGFastCalculator("checkpoints/mlip/ec_emc.pt", grain=grain_ids, device="cuda")
+  luna_all.convert(calc.model)          # luna_all.revert(calc.model) switches back
+  ```
 - **OpenEquivariance** (`pip install openequivariance`) is a second fast backend (`--tp_backend oeq`).
 - **fairchem-core** is needed to read the OPoly26 data, **lmdb** to read the AtomMOF test split and **rdkit** to build the MOF
   linker conformers.
@@ -113,7 +138,7 @@ these files is described below.
 | `checkpoints/mlip/rdx.pt` | bespoke potential, RDX crystal (Fig. 3) | Kang et al. (figshare) | 0.21 M |
 | `checkpoints/mlip/opoly26.pt` | universal potential for polymers (Fig. 4) | OPoly26 | 0.71 M |
 | `checkpoints/mof/rigid.pt` | rigid MOF diffusion model (Table 2) | BW-DB, MOFFlow split | 9.4 M |
-| `checkpoints/mof/torsion.pt` | torsional MOF diffusion model (Table 2) | BW-DB, MOFFlow split | 10.0 M |
+| `checkpoints/mof/torsion.pt` | torsional MOF diffusion model with noise on the metal clusters (Table 2) | BW-DB, MOFFlow split | 10.7 M |
 
 A checkpoint is a dictionary with the weights (`model`, or `ema` for the diffusion models), the architecture and training
 arguments (`args`; file paths are reduced to file names) and, for the potentials, the element list, element reference
@@ -280,7 +305,7 @@ python scripts/mof/binding_env.py --train data/mof_libtraindisp_noH/train_rigid_
 **Training** (`--rigid` data for the rigid model; `--tors --bind` for the torsion model):
 
 ```bash
-ARCH="--arch1b --C 128 --lmax 2 --n_inter 5 --r_inter 20 --r_atom 6 --atom_scratch 3 --atom_rcut 5.5 --contact_layers 0,2 \
+ARCH="--arch1b --C 128 --lmax 2 --n_inter 5 --r_inter 20 --r_atom 6 --atom_scratch 3 --atom_rcut 5.5 \
   --lat_rate 28.57 --lat_sched loglin --no_mirror --contact_t --wH 0 --bs 32 --lr 1e-3 --epochs 300 --warmup 2 --log_every 200"
 python scripts/mof/train_diff.py --train data/mof_lib2_noH/train_rigid_hd.pt --val data/mof_lib2_noH/val_rigid_hd.pt \
     --ckpt runs/mof/rigid/ckpt.pt $ARCH
@@ -288,8 +313,30 @@ python scripts/mof/train_diff.py --train data/mof_libtors_noH/train_rigid_ht.pt 
     --ckpt runs/mof/torsion/ckpt.pt $ARCH --tors --bind data/mof_libtors_noH/binding_env.pt
 ```
 
-The paper models are the parameter averages (EMA 0.999) of the epochs with the lowest validation loss (epoch 145 of the
-rigid and epoch 182 of the torsion model).
+The paper's rigid model is the parameter average (EMA 0.999) of the epoch with the lowest validation loss (epoch 145).
+
+The paper's torsion model also puts torsion noise on the rotatable bonds of metal clusters with at least four atoms and
+residual noise on the atoms of metal clusters with more than one atom (`--nodes`), with separate atom-level heads for the
+clusters. It starts from the torsion model above (its best epoch, 182) and is trained in two stages, with torsion data
+that include the cluster torsions:
+
+```bash
+for s in train val; do
+  python scripts/mof/torsion_trainset.py --nodes --src data/mof_libtraindisp_noH/${s}_rigid_hd.pt --out data/mof_libtors_noH_nodes/${s}_rigid_ht.pt
+done
+NODES="--tors --nodes --bind data/mof_libtors_noH/binding_env.pt \
+  --train data/mof_libtors_noH_nodes/train_rigid_ht.pt --val data/mof_libtors_noH_nodes/val_rigid_ht.pt"
+# stage 1: only the new cluster heads, 5 epochs
+python scripts/mof/train_diff.py $ARCH $NODES --ckpt runs/mof/torsion_nodes/stage1/ckpt.pt \
+    --init runs/mof/torsion/ckpt.pt.best --train_new_only --lr 1e-3 --warmup 1 --epochs 5
+# stage 2: all parameters, lr 3e-4 with a cosine schedule over 55 epochs; the paper model is epoch 11 (the twelfth),
+# after which the run was stopped
+python scripts/mof/train_diff.py $ARCH $NODES --ckpt runs/mof/torsion_nodes/stage2/ckpt.pt \
+    --init runs/mof/torsion_nodes/stage1/ckpt.pt.best --lr 3e-4 --warmup 1 --epochs 55
+```
+(`$ARCH` sets `--lr 1e-3 --epochs 300 --warmup 2`; the later options override them.) The model without cluster noise
+(10.0 M parameters, epoch 182) matches 30.3% / 54.2% of the test structures at stol 0.5 with one / five samples; the
+model with cluster noise (`checkpoints/mof/torsion.pt`) matches 30.4% / 54.4%.
 
 **Test set.** The AtomMOF test structures are matched to BW-DB entries, decomposed with the same library and stripped
 of hydrogen atoms (`atommof_testset.py`, `apply_library.py`, `add_chirality.py`, `strip_h.py`; structures that are not
