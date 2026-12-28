@@ -220,7 +220,7 @@ with another grain has another grain centre within 14.5 Å.
 # monomer catalogue and grain labels
 python scripts/polymer/opoly_catalog.py catalog.json <OPOLY26>/train/data*.aselmdb
 python scripts/polymer/opoly_label_shard.py <OPOLY26>/train/<shard>.aselmdb labels/<shard>.npz --catalog catalog.json
-# conversion (per shard and split) and element reference energies (4,000 frames held out for validation)
+# conversion (per shard and split) and element reference energies (checkpoint selection: 4,000 frames drawn at random from the OPoly26 validation split, which are also part of the evaluation set)
 python scripts/polymer/opoly_convert.py <OPOLY26>/<split>/<shard>.aselmdb <labels> data/opoly26_mlip/<split>
 python scripts/polymer/opoly_refs.py data/opoly26_mlip/train data/opoly26_mlip/val data/opoly26_mlip --n_val 4000
 # cut large or elongated grains
