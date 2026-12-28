@@ -3,3 +3,5 @@ __pycache__/
 data/
 runs/
 *.egg-info/
+checkpoints/mof/old/
+equicg/.igso3_*.npz

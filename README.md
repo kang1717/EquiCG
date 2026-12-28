@@ -131,6 +131,9 @@ these files is described below.
 
 ## Released models
 
+The checkpoints of all models in the paper are part of this repository (`checkpoints/`, about 420 MB in total; the six
+property models are 50 MB each), so a clone contains everything needed to run them.
+
 | File | Model | Training data | Parameters |
 |---|---|---|---|
 | `checkpoints/property/{LE_all,LE_T2,LE_T2A,MC,MD,CM}.pt` | property models (Table 1, Fig. 2) | MCRT fine-tuning sets | 12.6 M |
