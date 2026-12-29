@@ -80,6 +80,12 @@ Optional:
   calc = CGFastCalculator("checkpoints/mlip/ec_emc.pt", grain=grain_ids, device="cuda")
   luna_all.convert(calc.model)          # luna_all.revert(calc.model) switches back
   ```
+- **FlashTP or LunaTP, in training and inference.** Every training and inference script takes `--tp_backend flash`
+  (default) or `--tp_backend luna`: `scripts/mlip/{train,evaluate,bench_speed,run_nve}.py`,
+  `scripts/property/{train_prop,predict_prop}.py`, `scripts/mof/{train_diff,mof_eval}.py`. The choice changes only the GPU
+  kernels, not the parameters or the checkpoint format, so a model trained with one backend runs with the other. In
+  Python, `CGFastCalculator(..., tp_backend="luna")` and `equicg.io.build_mlip(..., tp_backend="luna")` do the same.
+  The models of the paper were trained with FlashTP.
 - **OpenEquivariance** (`pip install openequivariance`) is a second fast backend (`--tp_backend oeq`).
 - **fairchem-core** is needed to read the OPoly26 data, **lmdb** to read the AtomMOF test split and **rdkit** to build the MOF
   linker conformers.

@@ -98,6 +98,7 @@ def main():
     ap.add_argument("--res_small", action="store_true", help="residual noise also on linkers with 2-3 atoms")
     ap.add_argument("--log_every", type=int, default=200)
     ap.add_argument("--max_minutes", type=float, default=2820)
+    ap.add_argument("--tp_backend", default="flash", choices=["flash", "luna"], help="GPU kernels: FlashTP or LunaTP (identical results)")
     a = ap.parse_args()
 
     ddp = "LOCAL_RANK" in os.environ
@@ -223,6 +224,9 @@ def main():
             bad = [k for k in list(r.missing_keys) + list(r.unexpected_keys) if "._compiled_main" not in k and not k.startswith("atom_net.") and k not in skip
                    and not (a.nodes and k in r.missing_keys and k.startswith(NEW_HEADS))]          # new cluster heads start fresh
             assert not bad, f"--init weights do not match the network: {bad[:5]}"
+    if a.tp_backend == "luna":      # after the weights are loaded; parameter names and checkpoints do not change
+        from equicg import luna_all
+        print("LunaTP:", luna_all.convert(net), luna_all.convert(ema), flush=True)
     model = DDP(net, device_ids=[dev.index], find_unused_parameters=True) if ddp else net
     logf = open(a.ckpt + ".log", "a") if main_p else None
 

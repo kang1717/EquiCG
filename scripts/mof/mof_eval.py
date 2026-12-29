@@ -82,6 +82,9 @@ def do_sample(a):
     bad = [k for k in list(res.missing_keys) + list(res.unexpected_keys) if "._compiled_main" not in k]
     assert not bad, f"weights do not match the network: {bad[:5]}"
     net.eval(); net.res_small = bool(ar.get("res_small", False))
+    if getattr(a, "tp_backend", "flash") == "luna":      # LunaTP for every equivariant operation (same weights)
+        from equicg import luna_all
+        print("LunaTP:", luna_all.convert(net), flush=True)
     if ar.get("tors"):
         import equicg.tordiff as _TD
         _TD.BIND = torch.load(a.bind or ar["bind"], weights_only=False) if ar.get("bind") else None
@@ -451,5 +454,6 @@ if __name__ == "__main__":
     ap.add_argument("--m_stol", type=float, default=0.5); ap.add_argument("--m_ltol", type=float, default=0.3)
     ap.add_argument("--m_angle", type=float, default=10.0); ap.add_argument("--tag", default="", help="energy stage: output suffix")
     ap.add_argument("--n_relax", type=int, default=0, help="relax the plausible samples of at most this many structures (0 = all)")
+    ap.add_argument("--tp_backend", default="flash", choices=["flash", "luna"], help="sample: GPU kernels of the diffusion network, FlashTP or LunaTP")
     a = ap.parse_args()
     dict(sample=do_sample, eval=do_eval, export=do_export, energy=do_energy, sp=do_sp, efilter=do_efilter)[a.stage](a)

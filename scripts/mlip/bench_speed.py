@@ -99,7 +99,7 @@ def main():
     ap.add_argument("--reps", default="1,2,3"); ap.add_argument("--warmup", type=int, default=10)
     ap.add_argument("--steps", type=int, default=50); ap.add_argument("--out", default=None)
     ap.add_argument("--no_flash", action="store_true", help="time the e3nn fallback instead of FlashTP")
-    ap.add_argument("--tp_backend", default=None, choices=["flash", "oeq", "e3nn"], help="override the TP backend")
+    ap.add_argument("--tp_backend", default=None, choices=["flash", "luna", "oeq", "e3nn"], help="override the backend (luna: LunaTP for every equivariant operation)")
     ap.add_argument("--sevennet", default="", help="comma list of SevenNet models to time on the same structures")
     ap.add_argument("--sevennet_flash", type=int, default=1)
     ap.add_argument("--sevennet_steps", type=int, default=10)

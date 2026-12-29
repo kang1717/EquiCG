@@ -23,12 +23,13 @@ def main():
     ap.add_argument("--train_cache", default=None, help="cache whose element references the model was trained with "
                     "(default: ck['meta'] of a released checkpoint, else <dir of --cache>/train.pt)")
     ap.add_argument("--bs", type=int, default=8); ap.add_argument("--out", default=None)
+    ap.add_argument("--tp_backend", default=None, choices=["flash", "luna", "oeq", "e3nn"], help="override the backend (identical results)")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     ck = torch.load(a.ckpt, map_location=dev, weights_only=False)
     if a.train_cache is None and "meta" not in ck:
         a.train_cache = os.path.join(os.path.dirname(a.cache), "train.pt")
-    model, ar, meta = build_mlip(ck, a.train_cache, dev)
+    model, ar, meta = build_mlip(ck, a.train_cache, dev, tp_backend=a.tp_backend)
     c = load_cache(a.cache); c["ref_energy"] = meta["ref_energy"]
     ds = CGDataset(c, split=None, r_intra=ar["r_intra"], r_inter=ar["r_inter"], r_contact=ar.get("r_contact", 0.0))
     dl = DataLoader(ds, batch_size=a.bs, shuffle=False, collate_fn=collate, num_workers=4)

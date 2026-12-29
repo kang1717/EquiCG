@@ -43,7 +43,7 @@ def main():
     ap.add_argument("--nvt_ps", type=float, default=10.0); ap.add_argument("--nve_ps", type=float, default=100.0)
     ap.add_argument("--friction", type=float, default=0.01, help="Langevin friction, 1/fs")
     ap.add_argument("--log_every", type=int, default=100); ap.add_argument("--snap_ps", type=float, default=10.0)
-    ap.add_argument("--skin", type=float, default=0.5); ap.add_argument("--tp_backend", default=None)
+    ap.add_argument("--skin", type=float, default=0.5); ap.add_argument("--tp_backend", default=None, help="flash, luna, oeq or e3nn")
     ap.add_argument("--seed", type=int, default=0); ap.add_argument("--out", required=True)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)

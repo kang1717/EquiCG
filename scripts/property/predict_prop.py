@@ -15,6 +15,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--ckpt", required=True); ap.add_argument("--cache", required=True); ap.add_argument("--out", required=True)
 ap.add_argument("--split", default="test", help="train, val, test, or all")
 ap.add_argument("--bs", type=int, default=12); ap.add_argument("--workers", type=int, default=4)
+ap.add_argument("--tp_backend", default="flash", choices=["flash", "luna"], help="GPU kernels: FlashTP or LunaTP (identical results)")
 a = ap.parse_args()
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 ck = torch.load(a.ckpt, map_location="cpu", weights_only=False); ar = ck["args"]
@@ -25,6 +26,9 @@ model = CGModel(elements, {}, 1.0, C=ar["C"], lmax=ar["lmax"], n_intra=ar["n_int
                 r_intra=ar["r_intra"], r_inter=ar["r_inter"], r_contact=ar["r_contact"], n_contact=ar["n_contact"],
                 geo_eps=0.1, geo_attn=True, geo_iters=1, geo_scaled=True, atom_energy=False, readout="mean").to(dev)
 model.load_state_dict(ck["model"]); model.eval()
+if a.tp_backend == "luna":
+    from equicg import luna_all
+    print("LunaTP:", luna_all.convert(model), flush=True)
 ds = CGDataset(cache, split=None if a.split == "all" else a.split, r_intra=ar["r_intra"], r_inter=ar["r_inter"], r_contact=ar["r_contact"])
 P, Y = [], []
 with torch.no_grad():

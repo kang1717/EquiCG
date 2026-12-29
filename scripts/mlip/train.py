@@ -145,8 +145,9 @@ def main():
                     help='irreps the network carries: "all" (0e,0o,1e,1o for lmax 1) or e.g. "0e,1o" (SevenNet-style)')
     ap.add_argument("--gpu_graph", action="store_true",
                     help="build the batch graphs on the GPU (equicg.graph_gpu; same edges as the CPU path)")
-    ap.add_argument("--tp_backend", default="flash", choices=["flash", "oeq", "e3nn"],
-                    help="GPU tensor-product kernel: FlashTP, OpenEquivariance or plain e3nn (identical results)")
+    ap.add_argument("--tp_backend", default="flash", choices=["flash", "luna", "oeq", "e3nn"],
+                    help="GPU kernels: FlashTP (tensor-product convolutions), LunaTP (every equivariant operation), "
+                         "OpenEquivariance or plain e3nn (identical results; a checkpoint trained with one runs with any other)")
     args = ap.parse_args()
 
     # ---- distributed setup ----
@@ -249,7 +250,7 @@ def main():
     # ---- model ----
     escale = args.energy_scale if args.energy_scale > 0 else cache["energy_scale"]
     import equicg.nn as _cgnn
-    _cgnn.TP_BACKEND = "e3nn" if args.no_flash else args.tp_backend
+    _cgnn.TP_BACKEND = "e3nn" if args.no_flash else ("flash" if args.tp_backend == "luna" else args.tp_backend)      # LunaTP: built with FlashTP, converted below
     _cgnn.KEEP_IRREPS = _cgnn.parse_irreps_keep(args.irreps)
     model = CGModel(cache["elements"], cache["ref_energy"], escale,
                     C=args.C, lmax=args.lmax, lmax_intra=args.lmax_intra, lmax_inter=args.lmax_inter,
@@ -258,6 +259,9 @@ def main():
                     legacy_centroid=args.legacy_centroid, geo_eps=args.geo_eps,
                     lmax_geo=args.lmax_geo, geo_attn=args.geo_attn, geo_iters=args.geo_iters,
                     geo_scaled=args.geo_scaled, atom_energy=args.atom_energy, train_ref=args.train_ref).to(dev)
+    if args.tp_backend == "luna" and not args.no_flash:
+        from equicg import luna_all      # LunaTP for every equivariant operation, in training too (same parameters)
+        print("LunaTP:", luna_all.convert(model), flush=True)
     core = model
     fwd = model
     if ddp:

@@ -24,6 +24,7 @@ ap.add_argument("--r_intra", type=float, default=5.0); ap.add_argument("--r_inte
 ap.add_argument("--r_contact", type=float, default=3.0); ap.add_argument("--n_contact", type=int, default=1)
 ap.add_argument("--workers", type=int, default=16); ap.add_argument("--max_minutes", type=float, default=1e9)
 ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--tp_backend", default="flash", choices=["flash", "luna"], help="GPU kernels: FlashTP or LunaTP (identical results)")
 ap.add_argument("--wall_minutes", type=float, default=0, help="pause before an epoch that would not finish within this many minutes from the start (short queue)")
 ap.add_argument("--log_every", type=int, default=0)
 ap.add_argument("--sched", default="cosine", choices=["cosine", "sgdr", "swa"],
@@ -65,6 +66,9 @@ if WORLD > 1:
 model = CGModel(cache["elements"], {}, 1.0, C=a.C, lmax=a.lmax, n_intra=a.n_intra, n_inter=a.n_inter,
                 r_intra=a.r_intra, r_inter=a.r_inter, r_contact=a.r_contact, n_contact=a.n_contact,
                 geo_eps=0.1, geo_attn=True, geo_iters=1, geo_scaled=True, atom_energy=False, readout="mean").to(dev)
+if a.tp_backend == "luna":
+    from equicg import luna_all      # LunaTP for every equivariant operation, in training too (same parameters)
+    print("LunaTP:", luna_all.convert(model), flush=True)
 opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
 def lam(ep):
     if ep < a.warmup:

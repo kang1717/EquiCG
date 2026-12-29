@@ -21,7 +21,7 @@ def mlip_meta(cache):
 
 def build_mlip(ck, cache=None, device="cpu", tp_backend=None):
     """CGModel of a potential checkpoint, in eval mode. ck: dict or path; cache: training cache, its path, or None
-    (then ck["meta"] is used). tp_backend overrides the tensor-product backend ("flash", "oeq", "e3nn")."""
+    (then ck["meta"] is used). tp_backend overrides the backend ("flash", "luna", "oeq", "e3nn"); "luna" runs every equivariant operation with LunaTP."""
     if isinstance(ck, str):
         ck = torch.load(ck, map_location=device, weights_only=False)
     a = ck["args"]
@@ -30,6 +30,7 @@ def build_mlip(ck, cache=None, device="cpu", tp_backend=None):
     else:
         meta = mlip_meta(load_cache(cache) if isinstance(cache, str) else cache)
     _nn.TP_BACKEND = tp_backend or ("e3nn" if a.get("no_flash") else a.get("tp_backend", "flash"))
+    if _nn.TP_BACKEND == "luna": _nn.TP_BACKEND = "flash"      # trained with LunaTP: built with FlashTP; equicg.luna_all.convert(model) for LunaTP
     _nn.KEEP_IRREPS = _nn.parse_irreps_keep(a.get("irreps", "all"))
     scale = a["energy_scale"] if a.get("energy_scale", 0) > 0 else meta["energy_scale"]
     m = CGModel(meta["elements"], meta["ref_energy"], scale,
@@ -43,4 +44,7 @@ def build_mlip(ck, cache=None, device="cpu", tp_backend=None):
                 atom_energy=a.get("atom_energy", False), train_ref=a.get("train_ref", False)).to(device)
     m.load_state_dict(ck["model"])
     m.eval()
+    if tp_backend == "luna":
+        from . import luna_all
+        luna_all.convert(m)
     return m, a, meta
